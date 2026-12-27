@@ -1,0 +1,131 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* 安静=蓝 均衡=白 野兽=红 斗战=紫 */
+  :root,
+  [data-mode="office"] {
+    --accent: 214 223 236;
+    --accent-soft: 236 241 248;
+  }
+  [data-mode="silent"] {
+    --accent: 77 141 255;
+    --accent-soft: 134 178 255;
+  }
+  [data-mode="beast"] {
+    --accent: 238 48 58;
+    --accent-soft: 255 82 90;
+  }
+  [data-mode="gaming"] {
+    --accent: 176 92 255;
+    --accent-soft: 206 156 255;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    font-family: "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif;
+  }
+
+  html:not([data-kbd-nav]) button:focus-visible {
+    outline: none;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.22);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.4);
+  }
+}
+
+.app-bg {
+  background: linear-gradient(180deg, #161a23 0%, #11141b 45%, #0b0c10 78%, #101218 100%);
+}
+
+.card {
+  @apply rounded-xl border border-white/[0.06] p-5;
+  background: linear-gradient(180deg, rgb(28 33 43 / 0.55), rgb(14 16 21 / 0.55));
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-400/60 px-5 py-2 text-sm font-medium text-white transition hover:border-white hover:brightness-125 disabled:opacity-40;
+  background: linear-gradient(180deg, #2a303c, #4a5261);
+}
+
+.btn-ghost {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg border border-white/[0.14] bg-transparent px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-white/40 hover:text-white disabled:opacity-40;
+}
+
+/* 细轨道 + 矩形滑块；--fill 由 Range 组件写入 */
+.range {
+  height: 16px;
+  cursor: pointer;
+  appearance: none;
+  background: linear-gradient(
+      90deg,
+      rgb(var(--accent) / 0.55),
+      rgb(var(--accent)) var(--fill),
+      #2b313d var(--fill)
+    )
+    center / 100% 3px no-repeat;
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 9px;
+  background: #fff;
+  clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
+}
+.range:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* 表盘发光的备用样式：平时由 DialCanvas 用显卡绘制，仅在显卡绘制不可用时生效。
+   不要给它加 transition，高刷屏上逐帧重绘滤镜会占约 1 个 CPU 核心 */
+.dial-glow {
+  filter: drop-shadow(0 0 5px rgb(var(--accent) / 0.65));
+}
+
+/* 模式栏：选中项底部的光斑与亮线 */
+.mode-tab::before {
+  content: "";
+  position: absolute;
+  inset: -18px -24px 0;
+  background: radial-gradient(ellipse 50% 85% at 50% 100%, rgb(var(--accent) / 0.5), transparent 72%);
+  opacity: 0;
+  transition: opacity 0.35s;
+  pointer-events: none;
+}
+.mode-tab::after {
+  content: "";
+  position: absolute;
+  inset: auto -24px 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #fff, transparent);
+  opacity: 0;
+  transition: opacity 0.35s;
+}
+.mode-tab[aria-pressed="true"]::before,
+.mode-tab[aria-pressed="true"]::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
