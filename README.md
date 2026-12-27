@@ -33,6 +33,18 @@
 - `assets/PawnIO/` — PawnIO 内核驱动模块（来自 [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules)，LGPL-2.1）
 - `scripts/install-service.ps1` — 一键注册/卸载 Windows Service
 
+## 下载安装
+
+1. 先安装 [PawnIO](https://pawnio.eu/) 驱动。系统需有 WebView2 运行时（Windows 11 自带）。
+2. 从 [Releases](https://github.com/gameuser10000/douzhanzhe-control-rs/releases) 下载 zip，解压到固定位置，建议 `C:\Program Files\DouzhanzheControl`。后台服务以 LocalSystem 权限运行，不要放在普通用户可随意改写的目录。
+3. 用管理员 PowerShell 在解压目录里注册后台服务：
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-service.ps1 -Action Install
+   ```
+4. 打开 `dz-ui.exe`。
+
+卸载时把 `Install` 换成 `Uninstall` 执行一次，再删除目录。程序没有代码签名，SmartScreen 可能会提示未知发布者；可用 Release 页面的 SHA256 核对文件。
+
 ## 构建与运行
 
 ### 1. 前端开发预览（无需 Rust 即可在浏览器体验 Mock 模式）
