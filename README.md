@@ -2,6 +2,8 @@
 
 基于方案二对 `KanzakiK/DOUZHANZHE-Control` 的架构级重写版本。
 
+> **声明**：本项目为非官方的个人开源项目，与联想及其关联公司无关，相关名称和商标归各自权利人所有。基于 [KanzakiK/DOUZHANZHE-Control](https://github.com/KanzakiK/DOUZHANZHE-Control)（GPL-3.0）重写，已获原作者许可。
+
 > **风险提示**：本程序直接读写 EC、SMU 和功耗/电压设置，降压寻优过程中可能死机重启。仅在 Lecoo Bellator N176（Ryzen 9 8940HX + RTX 5060 Laptop）上测试过，其他机型请自行评估，后果自负。
 
 ## 主要功能
