@@ -33,19 +33,38 @@
 - `crates/dz-ui` — Tauri v2 托盘宿主（关闭窗口彻底销毁 WebView2，点击托盘秒级重建）
 - `frontend/` — TypeScript + React 19 + Tailwind CSS 3 + Vite 6
 - `assets/PawnIO/` — PawnIO 内核驱动模块（来自 [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules)，LGPL-2.1）
-- `scripts/install-service.ps1` — 一键注册/卸载 Windows Service
+- `setup.ps1` — 一键安装/卸载/环境自检编排脚本（Release 包入口）
+- `install.bat` — 双击运行的引导器，负责自动申请管理员权限
+- `scripts/install-service.ps1` — 仅注册/卸载 Windows Service
+- `scripts/make-release.ps1` — 组装发布包（内置 y-cruncher，输出 zip + SHA256SUMS）
 
 ## 下载安装
 
-1. 先安装 [PawnIO](https://pawnio.eu/) 驱动。系统需有 WebView2 运行时（Windows 11 自带）。
-2. 从 [Releases](https://github.com/gameuser10000/douzhanzhe-control-rs/releases) 下载 zip，解压到固定位置，建议 `C:\Program Files\DouzhanzheControl`。后台服务以 LocalSystem 权限运行，不要放在普通用户可随意改写的目录。
-3. 用管理员 PowerShell 在解压目录里注册后台服务：
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-service.ps1 -Action Install
-   ```
-4. 打开 `dz-ui.exe`。
+从 v3.0.1 起 Release 包已内置 y-cruncher 烤机程序与 PawnIO 模块，解压后一键安装即可开箱使用，不需要再单独下载 y-cruncher。
 
-卸载时把 `Install` 换成 `Uninstall` 执行一次，再删除目录。程序没有代码签名，SmartScreen 可能会提示未知发布者；可用 Release 页面的 SHA256 核对文件。
+1. 从 [Releases](https://github.com/gameuser10000/douzhanzhe-control-rs/releases) 下载 zip，完整解压到任意目录（不要只在压缩包里双击单个文件）。
+2. 双击 `install.bat`，在 UAC 弹窗点「是」。脚本会依次：
+   - 复制程序到 `C:\Program Files\DouzhanzheControl`（可用 `-InstallDir` 改）
+   - 就位 y-cruncher 组件（包内自带；若缺失则从官网下载并校验 SHA256）
+   - 检测并按需安装 [PawnIO](https://pawnio.eu/) 内核驱动
+   - 注册并启动 LocalSystem 守护服务，创建开始菜单与桌面快捷方式，最后启动界面
+3. 只想看环境状态、不做任何改动，可先跑自检（无需管理员）：
+   ```powershell
+   .\install.bat check
+   ```
+   或直接：`powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode CheckOnly`
+
+卸载：`powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Mode Uninstall`，随后删除安装目录。
+
+系统需有 WebView2 运行时（Windows 11 自带）。程序没有代码签名，SmartScreen 可能会提示未知发布者；可用 Release 页面的 SHA256 核对文件。第三方组件的许可证见包内 `THIRD-PARTY-NOTICES.md`。
+
+### 手动安装（开发者）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-service.ps1 -Action Install
+```
+
+卸载时把 `Install` 换成 `Uninstall`。
 
 ## 构建与运行
 
@@ -71,11 +90,17 @@ cargo build --release -p dz-daemon -p dz-ui
 .\scripts\install-service.ps1 -Action Install
 ```
 
-### 3. 可选组件（未随仓库提供）
+### 3. 外部组件说明
 
-- **y-cruncher**：自动分核降压需要它。从 [官网](https://www.numberworld.org/y-cruncher/) 下载后解压到 `assets/y-cruncher/`，确保存在 `assets/y-cruncher/Binaries/` 下的 `05-A64 ~ Kasumi.exe`、`19-ZN2 ~ Kagari.exe` 和 `22-ZN4 ~ Kizuna.exe`。缺少时只影响自动寻优。
+- **y-cruncher**：自动分核降压的烤机程序，需要 `assets/y-cruncher/Binaries/` 下的 `05-A64 ~ Kasumi.exe`、`19-ZN2 ~ Kagari.exe`、`22-ZN4 ~ Kizuna.exe`，以及同目录的 `cilkrts20.dll`、`CilkWrapper.dll`、`tbb12.dll`、`TbbWrapper.dll`。仓库通过 `.gitignore` 不跟踪它，但 **Release 包已内置**；源码构建时若本机没有，可从 [官网](https://www.numberworld.org/y-cruncher/) 下载（其许可允许自由镜像与再分发）。缺少时只影响自动寻优。
 - **屏幕校色文件**：放到 `assets/icc/`（`ApplyIcc.exe` 与对应面板的 `.icc`），属于厂商文件，请从本机官方软件获取。
 - **PawnIO 驱动**：需先安装 [PawnIO](https://pawnio.eu/)，功耗、温度和降压等底层功能依赖它。
+
+### 4. 生成本地发布包
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\make-release.ps1 -BinDir .\target\release
+```
+脚本会把主程序、PawnIO 模块、y-cruncher 组件与 `setup.ps1` / `install.bat` 一起打包成 zip 并输出 SHA256SUMS，打包后自检关键文件是否齐全。
 
 ## 许可证
 
