@@ -6,11 +6,14 @@ import type { AutoCoStatus } from "../types/protocol";
 export function AutoCoPanel({
   onApplyRecommended,
   onNotify,
+  onRunningChange,
 }: {
   onApplyRecommended: (values: number[]) => void;
   onNotify: (msg: string) => void;
+  onRunningChange?: (running: boolean) => void;
 }) {
   const [status, setStatus] = useState<AutoCoStatus | null>(null);
+  const [pausing, setPausing] = useState(false);
   const [stepMv, setStepMv] = useState(5);
   const [minMv, setMinMv] = useState(-30);
   const [durationSec, setDurationSec] = useState(360);
@@ -18,21 +21,54 @@ export function AutoCoPanel({
 
   const poll = () => {
     daemonRpc<AutoCoStatus>({ op: "get_auto_co_status" })
-      .then(setStatus)
+      .then((s) => {
+        setStatus(s);
+        onRunningChange?.(s.running);
+      })
       .catch(() => {});
   };
 
   useEffect(() => {
-    poll();
+    let disposed = false;
+    daemonRpc<AutoCoStatus>({ op: "get_auto_co_status" })
+      .then((s) => {
+        if (disposed) return;
+        setStatus(s);
+        onRunningChange?.(s.running);
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 收尾结束后清除本地 pausing 标志
+  useEffect(() => {
+    if (!status?.running) setPausing(false);
+  }, [status?.running]);
 
   useEffect(() => {
     if (!status?.running) return;
-    const timer = setInterval(poll, 800);
-    return () => clearInterval(timer);
+    let disposed = false;
+    const timer = setInterval(() => {
+      daemonRpc<AutoCoStatus>({ op: "get_auto_co_status" })
+        .then((s) => {
+          if (disposed) return;
+          setStatus(s);
+          onRunningChange?.(s.running);
+        })
+        .catch(() => {});
+    }, 800);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status?.running]);
 
   const startTune = async (resume = false) => {
+    setPausing(false);
     try {
       await daemonRpc({
         op: "start_auto_co",
@@ -52,13 +88,16 @@ export function AutoCoPanel({
       poll();
     } catch (e) {
       onNotify(`启动失败: ${String(e)}`);
+      poll();
     }
   };
 
   const pauseTune = async () => {
+    setPausing(true);
     try {
       await daemonRpc({ op: "stop_auto_co" });
     } catch (e) {
+      setPausing(false);
       onNotify(`暂停失败: ${String(e)}`);
       return;
     }
@@ -105,13 +144,16 @@ export function AutoCoPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {status?.running ? (
+          {status?.running || pausing ? (
             <button
               type="button"
               onClick={pauseTune}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/90 px-3.5 py-1.5 text-xs font-medium text-slate-950 hover:bg-amber-400"
+              disabled={pausing}
+              className={`inline-flex items-center gap-1.5 rounded-lg bg-amber-500/90 px-3.5 py-1.5 text-xs font-medium text-slate-950 hover:bg-amber-400 ${
+                pausing ? "cursor-wait opacity-70" : ""
+              }`}
             >
-              <Pause className="h-3.5 w-3.5" /> 暂停并保存
+              <Pause className="h-3.5 w-3.5" /> {pausing ? "正在暂停…" : "暂停并保存"}
             </button>
           ) : canResume ? (
             <>

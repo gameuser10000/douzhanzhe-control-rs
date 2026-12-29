@@ -9,6 +9,7 @@ import type {
   ThermalMode,
 } from "../types/protocol";
 import type { RawInventory } from "./inventory";
+import { isBlockedByAutoCo } from "./autoCoGuard";
 
 declare global {
   interface Window {
@@ -170,7 +171,23 @@ function nextMockTelemetry(): TelemetryFrame {
   };
 }
 
+let mockAutoCoRunning = false;
+let mockAutoCoResumeMode = 0;
+let mockAutoCoTimer: ReturnType<typeof setTimeout> | null = null;
+
+function mockStopAutoCo() {
+  mockAutoCoRunning = false;
+  if (mockAutoCoTimer) {
+    clearTimeout(mockAutoCoTimer);
+    mockAutoCoTimer = null;
+  }
+  mockThermalMode = mockAutoCoResumeMode;
+}
+
 async function mockRpc(request: IpcRequest): Promise<unknown> {
+  if (isBlockedByAutoCo(request.op, mockAutoCoRunning)) {
+    return { applied: false, skipped: "auto_co" };
+  }
   switch (request.op) {
     case "ping":
       return { status: "ok", version: "3.0.2-mock" };
@@ -228,12 +245,20 @@ async function mockRpc(request: IpcRequest): Promise<unknown> {
       return [];
     case "probe_per_core_co":
       return { ok: true, status: 1, mailbox: "rsmu", args: [0x1235], error: null };
-    case "start_auto_co":
+    case "start_auto_co": {
+      if (mockAutoCoRunning) return true;
+      mockAutoCoRunning = true;
+      mockAutoCoResumeMode = mockThermalMode;
+      mockThermalMode = 3; // 斗战
+      mockAutoCoTimer = setTimeout(() => mockStopAutoCo(), 4000);
+      return true;
+    }
     case "stop_auto_co":
+      mockStopAutoCo();
       return true;
     case "get_auto_co_status":
       return {
-        running: false,
+        running: mockAutoCoRunning,
         currentCcd: null,
         currentCore: null,
         currentMv: 0,

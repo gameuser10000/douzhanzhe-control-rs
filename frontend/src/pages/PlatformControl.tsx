@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Flame, Keyboard, Layers, Lock, Palette, RotateCcw } from "lucide-react";
 import { SectionHeader, Toggle } from "../components/Controls";
 import { daemonRpc } from "../lib/ipc";
+import { isSkippedByAutoCo } from "../lib/autoCoGuard";
 import type {
   DisplayColorStatus,
   GpuMuxMode,
@@ -79,7 +80,14 @@ export function PlatformControl({
               key={ps.guid}
               onClick={async () => {
                 try {
-                  await daemonRpc({ op: "set_power_scheme_by_guid", payload: { guid: ps.guid } });
+                  const res = await daemonRpc({
+                    op: "set_power_scheme_by_guid",
+                    payload: { guid: ps.guid },
+                  });
+                  if (isSkippedByAutoCo(res)) {
+                    onNotify("正在自动寻优，电源计划已锁定，未切换");
+                    return;
+                  }
                   onNotify(`电源计划已切换为「${ps.name}」`);
                   loadSchemes();
                   onRefresh();

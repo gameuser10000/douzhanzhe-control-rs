@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { HardDrive, Keyboard, Monitor, Zap } from "lucide-react";
 import { GaugeCluster, UsageHistory } from "../components/GaugeCluster";
 import { daemonRpc } from "../lib/ipc";
+import { isSkippedByAutoCo } from "../lib/autoCoGuard";
 import {
   THERMAL_MODE_META,
   type HardwareCapabilities,
@@ -52,7 +53,11 @@ export function Dashboard({
 
   const switchMode = async (mode: ThermalMode, label: string) => {
     try {
-      await daemonRpc({ op: "set_thermal_mode", payload: { mode } });
+      const res = await daemonRpc({ op: "set_thermal_mode", payload: { mode } });
+      if (isSkippedByAutoCo(res)) {
+        onNotify("正在自动寻优，性能模式由寻优锁定为斗战，未切换");
+        return;
+      }
       onNotify(`已切换至 ${label}`);
       onRefresh();
     } catch (e) {
@@ -63,7 +68,11 @@ export function Dashboard({
   const switchPowerScheme = async (ps: PowerSchemeInfo) => {
     setPanel(null);
     try {
-      await daemonRpc({ op: "set_power_scheme_by_guid", payload: { guid: ps.guid } });
+      const res = await daemonRpc({ op: "set_power_scheme_by_guid", payload: { guid: ps.guid } });
+      if (isSkippedByAutoCo(res)) {
+        onNotify("正在自动寻优，电源计划已锁定，未切换");
+        return;
+      }
       onNotify(`电源计划已切换为「${ps.name}」`);
       loadPowerSchemes();
       onRefresh();

@@ -311,7 +311,7 @@ async fn dispatch(env: IpcEnvelope, ctx: &Arc<DaemonContext>) -> IpcResponse {
     let id = env.id;
     match env.request {
         request if ctx.auto_co.is_running() && conflicts_with_auto_co(&request) => {
-            IpcResponse::err(id, "正在自动寻优，请先点「暂停并保存」再改性能模式、电源计划或降压".to_string())
+            skipped_by_auto_co(id)
         }
         IpcRequest::Ping => IpcResponse::success(id, serde_json::json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") })),
         IpcRequest::Shutdown => {
@@ -592,7 +592,8 @@ async fn save_mode_control_state(
     }
 }
 
-/// 寻优期间会破坏测试环境的操作
+/// 寻优期间会破坏测试环境的操作（含写入当前 active_mode 存档的请求：
+/// 寻优期间 active_mode 被强制设为斗战，写 SaveControlState 会污染斗战存档）
 fn conflicts_with_auto_co(request: &IpcRequest) -> bool {
     matches!(
         request,
@@ -602,6 +603,17 @@ fn conflicts_with_auto_co(request: &IpcRequest) -> bool {
             | IpcRequest::ApplyCpuPower(_)
             | IpcRequest::ApplyPerCoreCo { .. }
             | IpcRequest::ResetPerCoreCo
+            | IpcRequest::SaveControlState(_)
+    )
+}
+
+/// 寻优期间的冲突请求一律静默跳过（返回 ok=true 且不写硬件/存档）：
+/// 前端切档联动、滑块防抖与多窗口同步都会在寻优切模式时自动触发这些请求，
+/// 报错只会弹出一串误导用户的「配置失败」toast，并不能阻止调用方继续重试。
+fn skipped_by_auto_co(id: u64) -> IpcResponse {
+    IpcResponse::success(
+        id,
+        serde_json::json!({ "applied": false, "skipped": "auto_co" }),
     )
 }
 
@@ -613,36 +625,51 @@ fn auto_co_env_hook(ctx: &Arc<DaemonContext>) -> Box<dyn Fn(EnvChange) + Send> {
         EnvChange::Testing(mode) => ctx.active_mode.store(mode.as_u8(), Ordering::Relaxed),
         EnvChange::Restored(mode) => {
             let _guard = runtime.enter();
-            apply_mode_control_state(&ctx, mode, Duration::from_millis(1500));
+            if !ctx.auto_co.is_running() {
+                apply_mode_control_state(&ctx, mode, Duration::from_millis(1500));
+            }
         }
     })
 }
 
 /// 切换模式时按新档位独立存档下发 CPU 限制，并延迟补发一次以覆盖固件重算
 fn apply_mode_control_state(ctx: &Arc<DaemonContext>, mode: ThermalMode, delay: Duration) {
+    if ctx.auto_co.is_running() {
+        return;
+    }
     ctx.active_mode.store(mode.as_u8(), Ordering::Relaxed);
     ctx.last_cpu_op_ms.store(now_ms(), Ordering::Relaxed);
     let ctx = Arc::clone(ctx);
     tokio::spawn(async move {
+        if ctx.auto_co.is_running() || ctx.active_mode.load(Ordering::Relaxed) != mode.as_u8() {
+            return;
+        }
         let cp = ctx.state.lock().await.control_panel_for(mode);
         if cp.fmax_enabled {
             ctx.last_fmax_mhz.store(cp.fmax_mhz as u64, Ordering::Relaxed);
         }
-        apply_cpu_limits_only(&ctx.hal, &cp, &ctx.last_fmax_mhz);
+        apply_cpu_limits_only(&ctx.auto_co, &ctx.hal, &cp, &ctx.last_fmax_mhz);
         tokio::time::sleep(delay).await;
+        // 延迟期间用户可能已开始寻优，必须复查，不能把旧存档写进测试环境
+        if ctx.auto_co.is_running() || ctx.active_mode.load(Ordering::Relaxed) != mode.as_u8() {
+            return;
+        }
         let cp = ctx.state.lock().await.control_panel_for(mode);
         ctx.last_cpu_op_ms.store(now_ms(), Ordering::Relaxed);
-        apply_cpu_limits_only(&ctx.hal, &cp, &ctx.last_fmax_mhz);
+        apply_cpu_limits_only(&ctx.auto_co, &ctx.hal, &cp, &ctx.last_fmax_mhz);
         settle_cpu_limits(&ctx, mode).await;
     });
 }
 
 /// 模式或电源计划切换后：把核心数限制同步到当前电源方案，并校正被固件打折的功耗墙
 async fn settle_cpu_limits(ctx: &Arc<DaemonContext>, mode: ThermalMode) {
+    if ctx.auto_co.is_running() {
+        return;
+    }
     let cp = ctx.state.lock().await.control_panel_for(mode);
     sync_core_limit(ctx, core_limit_pct(&ctx.hal, &cp)).await;
     tokio::time::sleep(PM_REFRESH).await;
-    if ctx.active_mode.load(Ordering::Relaxed) == mode.as_u8() {
+    if !ctx.auto_co.is_running() && ctx.active_mode.load(Ordering::Relaxed) == mode.as_u8() {
         enforce_enabled_cpu_limits(ctx, &cp).await;
     }
 }
@@ -663,6 +690,9 @@ fn core_limit_pct(hal: &HalController, cp: &dz_protocol::ControlPanelState) -> u
 }
 
 async fn sync_core_limit(ctx: &Arc<DaemonContext>, pct: u32) {
+    if ctx.auto_co.is_running() {
+        return;
+    }
     let hal = Arc::clone(&ctx.hal);
     match tokio::task::spawn_blocking(move || hal.sync_max_active_cores_pct(pct)).await {
         Ok(Ok(true)) => {
@@ -683,23 +713,27 @@ fn schedule_cpu_limits_reassert(ctx: &Arc<DaemonContext>, delay: Duration) {
     tokio::spawn(async move {
         tokio::time::sleep(delay).await;
         let mode = ThermalMode::from_u8(ctx.active_mode.load(Ordering::Relaxed));
-        if mode.as_u8() != expected {
+        if mode.as_u8() != expected || ctx.auto_co.is_running() {
             // 期间已切换模式，由新模式的补发任务负责
             return;
         }
         let cp = ctx.state.lock().await.control_panel_for(mode);
         ctx.last_cpu_op_ms.store(now_ms(), Ordering::Relaxed);
-        apply_cpu_limits_only(&ctx.hal, &cp, &ctx.last_fmax_mhz);
+        apply_cpu_limits_only(&ctx.auto_co, &ctx.hal, &cp, &ctx.last_fmax_mhz);
         settle_cpu_limits(&ctx, mode).await;
     });
 }
 
 /// 只下发控制面板里已开启的功耗墙 / 温度墙 / 定频（FMax），不触碰核心数、睿频开关、CO 或 GPU
 fn apply_cpu_limits_only(
+    auto_co: &AutoCoEngine,
     hal: &Arc<HalController>,
     cp: &dz_protocol::ControlPanelState,
     last_fmax: &AtomicU64,
 ) {
+    if auto_co.is_running() {
+        return;
+    }
     let cfg = dz_protocol::CpuPowerConfig {
         stapm_mw: cp.stapm_enabled.then_some(cp.stapm_w * 1000),
         fast_mw: cp.fast_enabled.then_some(cp.fast_w * 1000),
@@ -753,7 +787,14 @@ fn uniform_power_scale(pairs: &[(u32, Option<f32>)]) -> Option<f32> {
 }
 
 /// 回读功耗墙，若被固件等比打折则放大写入值，使实际生效值等于控制面板目标值
-fn compensate_power_scale(hal: &HalController, cp: &dz_protocol::ControlPanelState) {
+fn compensate_power_scale(
+    auto_co: &AutoCoEngine,
+    hal: &HalController,
+    cp: &dz_protocol::ControlPanelState,
+) {
+    if auto_co.is_running() {
+        return;
+    }
     let st = hal.get_fmax_status(None);
     let pairs: Vec<(u32, Option<f32>)> = [
         (cp.stapm_enabled, cp.stapm_w, st.pm_stapm_w),
@@ -788,14 +829,18 @@ fn compensate_power_scale(hal: &HalController, cp: &dz_protocol::ControlPanelSta
 async fn enforce_enabled_cpu_limits(ctx: &Arc<DaemonContext>, cp: &dz_protocol::ControlPanelState) {
     let has_power_target =
         cp.stapm_enabled || cp.fast_enabled || cp.slow_enabled || cp.temp_enabled;
-    if !has_power_target && !cp.fmax_enabled {
+    if (!has_power_target && !cp.fmax_enabled) || ctx.auto_co.is_running() {
         return;
     }
 
     let hal = Arc::clone(&ctx.hal);
+    let auto_co = ctx.auto_co.clone();
     let last_fmax = AtomicU64::new(ctx.last_fmax_mhz.load(Ordering::Relaxed));
     let cp_clone = cp.clone();
     let drifted = tokio::task::spawn_blocking(move || -> Option<bool> {
+        if auto_co.is_running() {
+            return Some(false);
+        }
         let mut mismatch = false;
         if has_power_target {
             let st = hal.get_fmax_status(None);
@@ -821,10 +866,10 @@ async fn enforce_enabled_cpu_limits(ctx: &Arc<DaemonContext>, cp: &dz_protocol::
             }
         }
         if mismatch {
-            apply_cpu_limits_only(&hal, &cp_clone, &last_fmax);
+            apply_cpu_limits_only(&auto_co, &hal, &cp_clone, &last_fmax);
             if has_power_target {
                 std::thread::sleep(PM_REFRESH);
-                compensate_power_scale(&hal, &cp_clone);
+                compensate_power_scale(&auto_co, &hal, &cp_clone);
             }
         }
         Some(mismatch)
@@ -917,7 +962,10 @@ fn apply_saved_control_state(
 
 #[cfg(test)]
 mod tests {
-    use super::uniform_power_scale;
+    use super::{conflicts_with_auto_co, skipped_by_auto_co, uniform_power_scale, AutoCoEngine};
+    use dz_protocol::{
+        ControlPanelState, CpuPowerConfig, IpcRequest, PerCoreCoEntry, PowerPlan, ThermalMode,
+    };
 
     #[test]
     fn detects_uniform_power_saver_discount() {
@@ -934,5 +982,75 @@ mod tests {
         assert_eq!(uniform_power_scale(&[(35, Some(35.0)), (90, Some(72.0))]), None);
         assert_eq!(uniform_power_scale(&[(35, Some(10.0))]), None);
         assert_eq!(uniform_power_scale(&[]), None);
+    }
+
+    #[test]
+    fn auto_co_conflict_list_covers_mode_power_cpu_and_co_writes() {
+        let conflicts = [
+            IpcRequest::SetThermalMode { mode: ThermalMode::Gaming },
+            IpcRequest::SetPowerPlan { plan: PowerPlan::Balanced },
+            IpcRequest::SetPowerSchemeByGuid { guid: "381b4222-f694-41f0-9685-ff5bb260df2e".into() },
+            IpcRequest::ApplyCpuPower(CpuPowerConfig {
+                stapm_mw: Some(35_000),
+                fast_mw: None,
+                slow_mw: None,
+                temp_limit_c: Some(80),
+                co_all_mv: None,
+                turbo_disabled: None,
+                max_cores_pct: None,
+                fmax_mhz: None,
+            }),
+            IpcRequest::ApplyPerCoreCo {
+                entries: vec![PerCoreCoEntry { ccd: 0, core: 0, mv: -10 }],
+            },
+            IpcRequest::ResetPerCoreCo,
+            IpcRequest::SaveControlState(ControlPanelState::default()),
+        ];
+        for req in &conflicts {
+            assert!(conflicts_with_auto_co(req), "{req:?} must be skipped while auto_co runs");
+        }
+    }
+
+    #[test]
+    fn auto_co_does_not_block_reads_pause_or_other_controls() {
+        let allowed = [
+            IpcRequest::GetAutoCoStatus,
+            IpcRequest::StopAutoCo,
+            IpcRequest::GetControlState,
+            IpcRequest::GetControlStateForMode { mode: ThermalMode::Gaming },
+            IpcRequest::SaveControlStateForMode {
+                mode: ThermalMode::Silent,
+                state: ControlPanelState::default(),
+            },
+            IpcRequest::GetTelemetry,
+            IpcRequest::Ping,
+            IpcRequest::SetKbBacklight { level: 2 },
+        ];
+        for req in &allowed {
+            assert!(!conflicts_with_auto_co(req), "{req:?} should stay available");
+        }
+    }
+
+    #[test]
+    fn skipped_response_is_success_with_skipped_marker_not_error() {
+        let resp = skipped_by_auto_co(42);
+        assert!(resp.ok);
+        assert_eq!(resp.id, 42);
+        assert!(resp.error.is_none());
+        let data = resp.data.expect("payload");
+        assert_eq!(data["applied"], false);
+        assert_eq!(data["skipped"], "auto_co");
+    }
+
+    #[test]
+    fn auto_co_running_flag_toggles_independently_of_stop_request() {
+        let engine = AutoCoEngine::for_test(true);
+        assert!(engine.is_running());
+        // 调用 stop() 只设置停止请求标志，引擎收尾完成前 is_running() 仍为 true，
+        // 后台延迟任务因此在收尾完成前也不会抢着写硬件
+        engine.stop();
+        assert!(engine.is_running());
+        engine.set_running_for_test(false);
+        assert!(!engine.is_running());
     }
 }

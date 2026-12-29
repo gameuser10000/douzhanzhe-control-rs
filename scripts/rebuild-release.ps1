@@ -1,6 +1,6 @@
 #requires -RunAsAdministrator
 <#
-  重新编译并发布「斗战者控制台 v3」正式版二进制（含本次逐核 CO 上限修复）。
+  重新编译并发布「斗战者控制台 v3」正式版二进制到 target\release。
   用法：右键「以管理员身份运行 PowerShell」后执行
       powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\rebuild-release.ps1
   做的事：

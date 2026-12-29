@@ -132,6 +132,7 @@ impl Shared {
     }
 }
 
+#[derive(Clone)]
 pub struct AutoCoEngine {
     shared: Arc<Shared>,
 }
@@ -204,6 +205,41 @@ impl AutoCoEngine {
 
     pub fn is_running(&self) -> bool {
         self.shared.status().running
+    }
+
+    /// 纯内存构造测试用引擎（不读写磁盘断点文件）
+    #[cfg(test)]
+    pub fn for_test(running: bool) -> Self {
+        let mut status = AutoCoStatus {
+            running,
+            current_ccd: None,
+            current_core: None,
+            current_mv: 0,
+            step_progress_pct: 0,
+            completed_cores: 0,
+            total_cores: CORE_COUNT,
+            message: String::new(),
+            crash_recovered_note: None,
+            verified: false,
+            current_mhz: None,
+            cores: default_core_states(),
+        };
+        status.completed_cores = count_done(&status.cores);
+        Self {
+            shared: Arc::new(Shared {
+                status: Mutex::new(status),
+                searches: Mutex::new(vec![CoreSearch::default(); CORE_COUNT]),
+                stop: AtomicBool::new(false),
+                checkpoint_path: PathBuf::new(),
+                env_path: PathBuf::new(),
+            }),
+        }
+    }
+
+    /// 测试用：直接把 running 标志切回 false（模拟寻优线程收尾结束）
+    #[cfg(test)]
+    pub fn set_running_for_test(&self, running: bool) {
+        self.shared.status().running = running;
     }
 
     /// 上次测试没有正常收尾（死机、断电或服务被终止）时，返回测试前的整机状态

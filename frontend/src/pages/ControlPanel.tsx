@@ -3,7 +3,13 @@ import { ChevronDown, ChevronUp, Cpu, Gauge, RotateCcw, Search, Sliders } from "
 import { AutoCoPanel } from "../components/AutoCoPanel";
 import { Range, SectionHeader, SliderRow, Toggle } from "../components/Controls";
 import { daemonRpc } from "../lib/ipc";
+import {
+  isBlockedByAutoCo,
+  isSkippedByAutoCo,
+  shouldFollowActiveMode,
+} from "../lib/autoCoGuard";
 import type {
+  AutoCoStatus,
   ControlPanelState,
   FmaxStatus,
   HardwareCapabilities,
@@ -79,6 +85,36 @@ export function ControlPanel({
     Array.from({ length: ccdCount * coresPerCcd }, () => -10)
   );
 
+  // 寻优运行状态：寻优期间引擎会强制切到斗战模式，
+  // 控制面板绝不能把这个被动切档当成用户改配置而重发功耗墙/存档。
+  const [autoCoRunning, setAutoCoRunning] = useState(false);
+  const autoCoRunningRef = useRef(false);
+  const updateAutoCoRunning = (running: boolean) => {
+    autoCoRunningRef.current = running;
+    setAutoCoRunning(running);
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    const poll = () => {
+      daemonRpc<AutoCoStatus>({ op: "get_auto_co_status" })
+        .then((s) => {
+          if (!disposed) {
+            autoCoRunningRef.current = s.running;
+            setAutoCoRunning(s.running);
+          }
+        })
+        .catch(() => {});
+    };
+    poll();
+    // 寻优期间 800ms 跟进；空闲时 3s 一次兜底热键/其它窗口启动寻优的情况
+    const timer = setInterval(poll, autoCoRunning ? 800 : 3000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [autoCoRunning]);
+
   // 从后台守护进程恢复已保存的开关与滑块状态（防重开窗口/重启重置）
   const [hydrated, setHydrated] = useState(false);
   const [editingMode, setEditingMode] = useState<ThermalMode>(activeMode);
@@ -125,15 +161,20 @@ export function ControlPanel({
       });
   }, [editingMode, totalCores]);
 
-  // 仪表盘切换性能模式时，控制面板自动跟进当前档位
+  // 仪表盘/用户切换性能模式时控制面板跟进当前档位；
+  // 但寻优引擎自动切到斗战时不跟进，避免把测试临时模式当成用户编辑档位而重发配置。
   useEffect(() => {
-    setEditingMode(activeMode);
-  }, [activeMode]);
+    if (shouldFollowActiveMode(true, autoCoRunning)) {
+      setEditingMode(activeMode);
+    }
+  }, [activeMode, autoCoRunning]);
 
   // 自动持久化控制面板状态到后台 state.json（开机自动恢复硬件写入 + 重开界面不丢状态）
   useEffect(() => {
     if (!hydrated || hydratingRef.current) return;
+    if (isBlockedByAutoCo("save_control_state_for_mode", autoCoRunningRef.current)) return;
     const timer = setTimeout(() => {
+      if (isBlockedByAutoCo("save_control_state_for_mode", autoCoRunningRef.current)) return;
       daemonRpc({
         op: "save_control_state_for_mode",
         payload: {
@@ -171,6 +212,7 @@ export function ControlPanel({
     return () => clearTimeout(timer);
   }, [
     hydrated,
+    autoCoRunning,
     editingMode,
     stapmEnabled,
     stapmW,
@@ -202,12 +244,14 @@ export function ControlPanel({
   // 独立监听：应用当前编辑档位的定频 / 核心数 / 功耗墙到硬件，切档时按该档位重新下发
   useEffect(() => {
     if (!hydrated || hydratingRef.current) return;
+    if (isBlockedByAutoCo("apply_cpu_power", autoCoRunningRef.current)) return;
     const timer = setTimeout(async () => {
+      if (isBlockedByAutoCo("apply_cpu_power", autoCoRunningRef.current)) return;
       const pct = limitCoresEnabled
         ? Math.max(5, Math.min(100, Math.round((activeCoresLimit / totalCores) * 100)))
         : 100;
       try {
-        await daemonRpc({ op: "apply_cpu_power", payload: {
+        const res = await daemonRpc({ op: "apply_cpu_power", payload: {
           maxCoresPct: pct,
           turboDisabled: turboOff,
           fmaxMhz: fmaxEnabled ? fmaxMhz : DEFAULT_FMAX_MHZ,
@@ -217,6 +261,7 @@ export function ControlPanel({
           tempLimitC: tempEnabled && caps?.supportsTempLimit ? tempLimit : undefined,
           coAllMv: allCoreCoEnabled && caps?.supportsCurveOptimizerAll ? coAll : undefined,
         } });
+        if (isSkippedByAutoCo(res)) return;
         await refreshFmaxStatus();
       } catch (e) {
         onNotify(`应用「${MODE_TABS.find((m) => m.key === editingMode)?.label}」配置失败: ${String(e)}`);
@@ -225,6 +270,7 @@ export function ControlPanel({
     return () => clearTimeout(timer);
   }, [
     hydrated,
+    autoCoRunning,
     editingMode,
     limitCoresEnabled,
     activeCoresLimit,
@@ -259,8 +305,16 @@ export function ControlPanel({
 
   const selectMode = async (mode: ThermalMode) => {
     if (mode === editingMode) return;
+    if (isBlockedByAutoCo("set_thermal_mode", autoCoRunningRef.current)) {
+      onNotify("正在自动寻优（已锁定斗战模式），请先点「暂停并保存」再切换性能模式");
+      return;
+    }
     try {
-      await daemonRpc({ op: "set_thermal_mode", payload: { mode } });
+      const res = await daemonRpc({ op: "set_thermal_mode", payload: { mode } });
+      if (isSkippedByAutoCo(res)) {
+        onNotify("正在自动寻优，已忽略本次切换请求");
+        return;
+      }
       setEditingMode(mode);
       onNotify(`已切换至「${MODE_TABS.find((m) => m.key === mode)?.label}」模式并加载独立控制面板`);
     } catch (e) {
@@ -279,13 +333,21 @@ export function ControlPanel({
   };
 
   const applyPerCore = async () => {
+    if (isBlockedByAutoCo("apply_per_core_co", autoCoRunningRef.current)) {
+      onNotify("正在自动寻优，手动降压已锁定，请先「暂停并保存」");
+      return;
+    }
     try {
       const entries = perCore.map((mv, idx) => ({
         ccd: Math.floor(idx / coresPerCcd),
         core: idx % coresPerCcd,
         mv,
       }));
-      await daemonRpc({ op: "apply_per_core_co", payload: { entries } });
+      const res = await daemonRpc({ op: "apply_per_core_co", payload: { entries } });
+      if (isSkippedByAutoCo(res)) {
+        onNotify("正在自动寻优，已忽略逐核降压下发");
+        return;
+      }
       onNotify(`已下发 ${entries.length} 核逐核降压设置`);
     } catch (e) {
       onNotify(`逐核 CO 下发失败: ${String(e)}`);
@@ -293,10 +355,18 @@ export function ControlPanel({
   };
 
   const resetPerCore = async () => {
+    if (isBlockedByAutoCo("reset_per_core_co", autoCoRunningRef.current)) {
+      onNotify("正在自动寻优，电压由寻优引擎接管，不能归零");
+      return;
+    }
     setPerCore(perCore.map(() => 0));
     setBatchMv(0);
     try {
-      await daemonRpc({ op: "reset_per_core_co" });
+      const res = await daemonRpc({ op: "reset_per_core_co" });
+      if (isSkippedByAutoCo(res)) {
+        onNotify("正在自动寻优，已忽略归零请求");
+        return;
+      }
       onNotify("已将全部核心 CO 归零");
     } catch (e) {
       onNotify(`归零失败: ${String(e)}`);
@@ -689,6 +759,7 @@ export function ControlPanel({
                 {/* 全自动分核降压寻优引擎 */}
                 <AutoCoPanel
                   onNotify={onNotify}
+                  onRunningChange={updateAutoCoRunning}
                   onApplyRecommended={async (values) => {
                     setPerCore(values);
                     try {
