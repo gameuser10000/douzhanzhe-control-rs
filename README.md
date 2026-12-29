@@ -58,6 +58,13 @@
 
 系统需有 WebView2 运行时（Windows 11 自带）。程序没有代码签名，SmartScreen 可能会提示未知发布者；可用 Release 页面的 SHA256 核对文件。第三方组件的许可证见包内 `THIRD-PARTY-NOTICES.md`。
 
+### 在线更新（OTA）
+
+设置页 →「关于」卡片的**检查更新**会查询 GitHub Releases，发现新版后下载、校验 SHA256、解包，再请求管理员权限执行包内 `install.bat` 覆盖安装（控制台会自动退出）。
+
+实现上复用 PowerShell 而不是内置 HTTP 客户端：静态链接的 Rust TLS 栈不读 Windows 系统代理，而 `Invoke-WebRequest` / `HttpWebRequest` 走 WinINET，代理与系统证书环境下开箱可用。协议逻辑在 `scripts/update.ps1`，`dz-ui` 以 `include_str!` 内嵌后经 `#DZ#` 行协议解析进度与结果。校验优先取 GitHub API 的 `asset.digest`，缺失时回落到包内 `SHA256SUMS.txt`。
+
+### 手动安装（开发者）
 ### 手动安装（开发者）
 
 ```powershell

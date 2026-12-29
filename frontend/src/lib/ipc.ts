@@ -173,7 +173,7 @@ function nextMockTelemetry(): TelemetryFrame {
 async function mockRpc(request: IpcRequest): Promise<unknown> {
   switch (request.op) {
     case "ping":
-      return { status: "ok", version: "3.0.0-mock" };
+      return { status: "ok", version: "3.0.2-mock" };
     case "get_capabilities":
       return mockCapabilities;
     case "get_telemetry":
@@ -321,7 +321,7 @@ async function mockRpc(request: IpcRequest): Promise<unknown> {
       return true;
     case "export_backup": {
       const bundle: BackupBundle = {
-        version: "3.0.0",
+        version: "3.0.2",
         hardwareSignature: mockCapabilities.hardwareSignature,
         exportedAt: new Date().toISOString(),
         categories: request.payload.categories,
@@ -355,4 +355,91 @@ export async function daemonRpc<T = unknown>(request: IpcRequest): Promise<T> {
     return invoke<T>("daemon_rpc", { request });
   }
   return (await mockRpc(request)) as T;
+}
+
+// ============================================================================
+// OTA 更新（GitHub Releases）。浏览器开发模式下没有宿主进程，只走 mock。
+// ============================================================================
+
+export interface UpdateCheckResult {
+  ok: boolean;
+  available: boolean;
+  current: string;
+  latest: string;
+  tag?: string;
+  name?: string;
+  notes?: string;
+  publishedAt?: string;
+  htmlUrl?: string;
+  assetName?: string;
+  assetUrl?: string;
+  sizeBytes?: number;
+  sha256?: string;
+}
+
+export interface UpdateDownloadResult extends UpdateCheckResult {
+  archivePath?: string;
+  packageDir?: string;
+  setupScript?: string;
+}
+
+export interface UpdateProgress {
+  type: "progress";
+  stage: "check" | "download" | "verify" | "extract" | "ready" | string;
+  percent: number;
+  message: string;
+}
+
+const mockUpdateCheck: UpdateCheckResult = {
+  ok: true,
+  available: false,
+  current: "3.0.2",
+  latest: "3.0.2",
+  name: "斗战者控制台 v3.0.2",
+  notes: "浏览器开发模式下仅展示占位结果。",
+  htmlUrl: "https://github.com/gameuser10000/douzhanzhe-control-rs/releases/latest",
+};
+
+/** 当前运行版本；宿主命令不可用时回落到前端常量 */
+export async function fetchAppVersion(): Promise<string> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string>("app_version");
+  }
+  return mockUpdateCheck.current;
+}
+
+export async function checkForUpdate(): Promise<UpdateCheckResult> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<UpdateCheckResult>("update_check");
+  }
+  return mockUpdateCheck;
+}
+
+export async function downloadUpdate(): Promise<UpdateDownloadResult> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<UpdateDownloadResult>("update_download");
+  }
+  return { ...mockUpdateCheck, packageDir: "" };
+}
+
+export async function applyUpdate(packageDir: string): Promise<void> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("update_apply", { packageDir });
+    return;
+  }
+  throw new Error("浏览器模式下无法执行安装，请在桌面端使用");
+}
+
+/** 订阅下载进度，返回取消函数 */
+export async function onUpdateProgress(
+  handler: (progress: UpdateProgress) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<UpdateProgress>("dz-update", (event) => handler(event.payload));
+  return unlisten;
 }

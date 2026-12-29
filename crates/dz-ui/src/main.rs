@@ -8,6 +8,8 @@
 
 mod pipe_client;
 
+mod updater;
+
 #[cfg(windows)]
 mod single_instance;
 
@@ -29,6 +31,34 @@ async fn hardware_inventory() -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(dz_hal::inventory::collect)
         .await
         .map_err(|e| format!("读取硬件清单失败: {e}"))
+}
+
+/// 当前运行版本，前端「关于」卡片直接显示，不再写死
+#[tauri::command]
+fn app_version() -> String {
+    updater::CURRENT_VERSION.to_string()
+}
+
+/// 查询 GitHub Releases 是否有新版
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || updater::check(&app))
+        .await
+        .map_err(|e| format!("更新检查任务失败: {e}"))?
+}
+
+/// 下载并校验更新包，进度通过 `dz-update` 事件回传
+#[tauri::command]
+async fn update_download(app: AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || updater::download(&app))
+        .await
+        .map_err(|e| format!("更新下载任务失败: {e}"))?
+}
+
+/// 提权执行安装包内的 install.bat 并退出，让守护进程可被覆盖
+#[tauri::command]
+fn update_apply(app: AppHandle, package_dir: String) -> Result<(), String> {
+    updater::apply(&app, &package_dir)
 }
 
 fn open_or_focus_main_window(app: &AppHandle) {
@@ -82,7 +112,14 @@ fn main() {
     }
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![daemon_rpc, hardware_inventory])
+        .invoke_handler(tauri::generate_handler![
+            daemon_rpc,
+            hardware_inventory,
+            app_version,
+            update_check,
+            update_download,
+            update_apply
+        ])
         .setup(|app| {
             let open_item = MenuItem::with_id(app, "open", "打开斗战者控制台", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出托盘", true, None::<&str>)?;

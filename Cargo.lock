@@ -725,7 +725,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "dz-daemon"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -743,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "dz-hal"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "dz-protocol",
  "hex",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "dz-protocol"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "dz-ui"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "dz-hal",
  "dz-protocol",

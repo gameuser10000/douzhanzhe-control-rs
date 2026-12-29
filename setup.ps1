@@ -393,6 +393,13 @@ if (-not $arch) { throw "本程序仅支持 64 位 Windows" }
 Write-Host "`n斗战者控制台 v3 一键安装" -ForegroundColor White
 Write-Host "目标目录：$InstallDir" -ForegroundColor DarkGray
 
+Write-Step "停止正在运行的程序"
+# 必须在复制之前完成：dz-ui.exe / dz-daemon.exe 一旦被进程持有，
+# 下面的 -Force 覆盖会报“文件正由另一进程使用”，升级直接失败。
+Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+Get-Process dz-daemon, dz-ui -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+
 Write-Step "复制程序文件"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $copyRoot = $Script:PayloadRoot
