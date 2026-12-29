@@ -1,5 +1,4 @@
-﻿#requires -RunAsAdministrator
-<#
+﻿<#
 .SYNOPSIS
     Deploy the AutoCo conflict-skip fix into the dev install (target\release).
 .DESCRIPTION
@@ -40,6 +39,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     )
     return
 }
+
+$logFile = Join-Path $env:TEMP "dz-autoco-deploy.log"
+$doneFlag = Join-Path $env:TEMP "dz-autoco-deploy.done"
+Remove-Item $doneFlag -Force -ErrorAction SilentlyContinue
+Start-Transcript -Path $logFile -Force | Out-Null
+try {
+
 
 foreach ($name in @("dz-daemon.exe", "dz-ui.exe")) {
     $src = Join-Path $SourceDir $name
@@ -125,5 +131,14 @@ while ((Get-Date) -lt $deadline) {
 }
 Write-Host ("== Daemon running, version={0} ==" -f $version) -ForegroundColor Green
 
-Start-Process -FilePath (Join-Path $targetDir "dz-ui.exe") -WorkingDirectory $targetDir
+Start-Process explorer.exe -ArgumentList ('"{0}"' -f (Join-Path $targetDir "dz-ui.exe"))
 Write-Host "== UI relaunched. Done. ==" -ForegroundColor Green
+} catch {
+    Write-Host ("DEPLOY FAILED: " + $_.Exception.Message) -ForegroundColor Red
+    Stop-Transcript | Out-Null
+    Set-Content -LiteralPath $doneFlag -Value ("fail: " + $_.Exception.Message) -Encoding UTF8
+    exit 1
+}
+Stop-Transcript | Out-Null
+Set-Content -LiteralPath $doneFlag -Value ("ok version=$version") -Encoding ASCII
+exit 0
