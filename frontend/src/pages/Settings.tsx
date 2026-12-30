@@ -34,7 +34,7 @@ function formatSize(bytes?: number): string {
 export function Settings({ onNotify }: { onNotify: (msg: string) => void }) {
   const [globalHotkeys, setGlobalHotkeys] = useState(true);
   const [selected, setSelected] = useState<string[]>(["params", "games", "hotkeys", "appearance"]);
-  const [version, setVersion] = useState("3.0.2");
+  const [version, setVersion] = useState("3.0.3");
   const [phase, setPhase] = useState<UpdatePhase>("idle");
   const [info, setInfo] = useState<UpdateCheckResult | null>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);

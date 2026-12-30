@@ -292,7 +292,7 @@ impl AutoCoEngine {
             st.crash_recovered_note = None;
             st.step_progress_pct = 0;
             st.completed_cores = count_done(&st.cores);
-            st.message = "正在切到斗战模式并检查功耗墙...".into();
+            st.message = "正在准备测试环境（约 8 秒）：准备切到斗战模式...".into();
         }
         self.shared.stop.store(false, Ordering::SeqCst);
         let runner = Runner {
@@ -555,11 +555,17 @@ impl Runner {
     }
 
     fn prepare(&mut self) -> Result<(), Halt> {
+        self.say("准备环境 [1/4]：正在将 16 核逐核降压清零并回读校验...".into());
         zero_all(&self.hal).map_err(|e| Halt::Abort(format!("无法将逐核降压归零：{e}")))?;
+        self.check_stop()?;
+        self.say("准备环境 [2/4]：正在切换斗战模式...".into());
         self.enter_test_mode()?;
+        self.check_stop()?;
+        self.say("准备环境 [3/4]：功耗墙已放开，正在采样初始负载与温度...".into());
         let _ = self.hal.sample_telemetry();
         self.sleep(3)?;
         self.background_pct = self.hal.sample_telemetry().cpu_usage_pct;
+        self.say("准备环境 [4/4]：环境就绪，即将开始第 1 核 0 档基准测试...".into());
         Ok(())
     }
 
@@ -567,9 +573,11 @@ impl Runner {
         set_mode(&self.hal, ThermalMode::Gaming)
             .map_err(|e| Halt::Abort(format!("切换到斗战模式失败：{e}")))?;
         self.sleep(3)?;
+        self.say("准备环境 [2/4]：斗战模式已切换，正在放开核心数限制...".into());
         if let Err(e) = self.hal.sync_max_active_cores_pct(100) {
             tracing::warn!("[AutoCo] 放开核心数限制失败: {e}");
         }
+        self.say("准备环境 [2/4]：正在读取功耗墙与频率上限...".into());
         let st = self.hal.get_fmax_status(None);
         let raise = |now: Option<f32>, min: u32| now.is_some_and(|w| w < min as f32 - 1.0).then_some(min);
         let cfg = CpuPowerConfig {
@@ -583,6 +591,7 @@ impl Runner {
         self.hal
             .apply_cpu_power(&cfg)
             .map_err(|e| Halt::Abort(format!("放开功耗墙失败：{e}")))?;
+        self.say("准备环境 [2/4]：功耗墙与温度墙已下发，等待固件生效...".into());
         self.sleep(1)
     }
 

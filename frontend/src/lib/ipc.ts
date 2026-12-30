@@ -190,7 +190,7 @@ async function mockRpc(request: IpcRequest): Promise<unknown> {
   }
   switch (request.op) {
     case "ping":
-      return { status: "ok", version: "3.0.2-mock" };
+      return { status: "ok", version: "3.0.3-mock" };
     case "get_capabilities":
       return mockCapabilities;
     case "get_telemetry":
@@ -346,7 +346,7 @@ async function mockRpc(request: IpcRequest): Promise<unknown> {
       return true;
     case "export_backup": {
       const bundle: BackupBundle = {
-        version: "3.0.2",
+        version: "3.0.3",
         hardwareSignature: mockCapabilities.hardwareSignature,
         exportedAt: new Date().toISOString(),
         categories: request.payload.categories,
@@ -418,9 +418,9 @@ export interface UpdateProgress {
 const mockUpdateCheck: UpdateCheckResult = {
   ok: true,
   available: false,
-  current: "3.0.2",
-  latest: "3.0.2",
-  name: "斗战者控制台 v3.0.2",
+  current: "3.0.3",
+  latest: "3.0.3",
+  name: "斗战者控制台 v3.0.3",
   notes: "浏览器开发模式下仅展示占位结果。",
   htmlUrl: "https://github.com/gameuser10000/douzhanzhe-control-rs/releases/latest",
 };
