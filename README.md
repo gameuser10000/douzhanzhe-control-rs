@@ -40,6 +40,8 @@
 
 ## 下载安装
 
+> **第一次用 / 发给朋友装机？** 直接看 **[新手一步步图文式教程（下载、解压、安装、OTA、寻优与死机恢复）](docs/新手使用教程.md)**。
+
 从 v3.0.1 起 Release 包已内置 y-cruncher 烤机程序与 PawnIO 模块，解压后一键安装即可开箱使用，不需要再单独下载 y-cruncher。
 
 1. 从 [Releases](https://github.com/gameuser10000/douzhanzhe-control-rs/releases) 下载 zip，完整解压到任意目录（不要只在压缩包里双击单个文件）。
